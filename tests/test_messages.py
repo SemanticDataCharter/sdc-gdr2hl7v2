@@ -23,6 +23,8 @@ MEDICATION = ("nhanes-medication", "epbdfmvxc3gbh5f66hhb3o2m")
 PARTICIPANT_430 = ("nhanes-participant-4.3.0", "drjvqb171q9pqwcdq6nxxrr4")   # FAIR 4.3.0: refused / don't know as EVs
 MEDICATION_430 = ("nhanes-medication-4.3.0", "plc9gto1kzy244g1r2op257f")     # FAIR 4.3.0: EVs, NHANES prevention codes
 PARTICIPANT_431 = ("nhanes-participant-4.3.1", "fafj69kdii37997sy7dpsz13")   # FAIR 4.3.1: NIH CDE answers without exact-match claims
+PARTICIPANT_450 = ("nhanes-participant-4.5.0", "iaffblv1bi8vnevlw001yxln")   # FAIR 4.5.0: an Exceptional Value can stand for any value
+MEDICATION_450 = ("nhanes-medication-4.5.0", "d2gn54secwgfuc02zjecjags")
 SDC4 = "https://semanticdatacharter.com/ns/sdc4/"
 
 
@@ -44,14 +46,15 @@ def segments(r):
     return [s.split("|") for s in r.files["message.hl7"].decode().split("\r") if s]
 
 
-@pytest.mark.parametrize("doc", [PARTICIPANT, PARTICIPANT_423, PARTICIPANT_424, MEDICATION, PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431],
+@pytest.mark.parametrize("doc", [PARTICIPANT, PARTICIPANT_423, PARTICIPANT_424, MEDICATION, PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431,
+                                 PARTICIPANT_450, MEDICATION_450],
                          ids=lambda d: d[0])
 def test_every_record_is_a_conformant_message(engine, doc):
     for f in records(doc):
         r = run(engine, doc, f.read_bytes())
         assert r.outcome == VALID, (f.name, r.errors)
         assert not errors(r.files["message.hl7"].decode()), f.name
-        allowed = {LOOKUP, DECLARED, NOT_REPRESENTABLE} | ({DEGRADED} if doc in (PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431) else set())
+        allowed = {LOOKUP, DECLARED, NOT_REPRESENTABLE} | ({DEGRADED} if doc in (PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431, PARTICIPANT_450, MEDICATION_450) else set())
         assert {v["class"] for v in r.report.values} <= allowed
 
 
@@ -224,7 +227,7 @@ def test_the_4_2_4_model_sends_the_codes_its_terminologies_confirm(engine):
     assert {v for v in new.values() if v.startswith("C17998^")} <= {"C17998^Cannot ascertain if pregnant at exam^NCIT"}
 
 
-@pytest.mark.parametrize("doc", [PARTICIPANT, PARTICIPANT_423, PARTICIPANT_424, PARTICIPANT_430, PARTICIPANT_431], ids=lambda d: d[0])
+@pytest.mark.parametrize("doc", [PARTICIPANT, PARTICIPANT_423, PARTICIPANT_424, PARTICIPANT_430, PARTICIPANT_431, PARTICIPANT_450], ids=lambda d: d[0])
 def test_a_value_defined_by_a_codebook_is_sent_as_text_never_as_a_code(engine, doc):
     """A value the model defines by an agency codebook page (DEMO_J.htm#DMDCITZN) carries no code: OBX-5 is its text,
     with no identifier and no coding system. A coded OBX-5 is a LOINC, SNOMED CT or NCIt code under its own system."""
@@ -243,7 +246,7 @@ def test_a_value_defined_by_a_codebook_is_sent_as_text_never_as_a_code(engine, d
 
 
 
-@pytest.mark.parametrize("doc", [PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431], ids=lambda d: d[0])
+@pytest.mark.parametrize("doc", [PARTICIPANT_430, MEDICATION_430, PARTICIPANT_431, PARTICIPANT_450, MEDICATION_450], ids=lambda d: d[0])
 def test_a_refused_or_unknown_answer_is_never_sent_as_a_value(engine, doc):
     """FAIR 4.3.0: every observation whose answer is an Exceptional Value has OBX-5 empty, OBX-11 X and an NTE naming
     the ISO 21090 code; the samples carry some."""
@@ -307,3 +310,51 @@ def test_431_messages_match_430_apart_from_identifiers(engine):
     assert set(old) == set(new)
     differing = {k for k in old if [re.sub(r"\b[a-z0-9]{24}\b", "ID", s) for s in old[k]] != [re.sub(r"\b[a-z0-9]{24}\b", "ID", s) for s in new[k]]}
     assert not differing, sorted(differing)[:3]
+
+
+PAIRS_450 = [(PARTICIPANT_431, PARTICIPANT_450), (MEDICATION_430, MEDICATION_450)]
+
+
+@pytest.mark.parametrize("pair", PAIRS_450, ids=["participant", "medication"])
+def test_450_output_matches_the_model_it_revises(engine, pair):
+    """FAIR 4.5.0 gives revised components new identifiers and changes no label, structure or concept link. For the
+    same source rows, the output holds what the earlier model's does, apart from identifiers, creation times and the
+    order the model lists its values in, and both reports give every value the same class."""
+    import re
+    row = re.compile(rb"urn:fair-data-demo:activity:[^<]+")
+    stamp = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[^\s\",|]*|\b20\d{12}\b")
+
+    def clean(text):
+        text = stamp.sub("TIME", re.sub(r"[a-z0-9]{24}", "ID", text))
+        return re.sub(r"4\.(3\.0|3\.1|5\.0)", "V", text)
+
+    def lines(files):
+        """The message's segments without their set numbers, each OBX with its own OBR, in no order."""
+        out, group, last = [], "", ""
+        for s in clean(files["message.hl7"].decode()).split("\r"):
+            f = s.split("|")
+            if f[0] in ("OBR", "OBX", "NTE") and len(f) > 1:
+                f[1] = "#"
+            s = "|".join(f)
+            if f[0] == "OBR":
+                group = s
+            if f[0] == "NTE":                 # a note belongs to the segment before it
+                s = f"{last} {s}"
+            else:
+                last = s
+            out.append((group, s))
+        return sorted(out)
+
+    def outputs(doc):
+        out = {}
+        for f in records(doc):
+            x = f.read_bytes()
+            r = run(engine, doc, x)
+            assert r.outcome == VALID, (f.name, r.errors)
+            out[row.search(x).group(0)] = (lines(r.files), sorted((v["label"], v["class"]) for v in r.report.values))
+        return out
+    old, new = pair
+    a, b = outputs(old), outputs(new)
+    assert len(a) == 200 and set(a) == set(b)
+    differing = [k for k in a if a[k] != b[k]]
+    assert not differing, (new, differing[:3])
