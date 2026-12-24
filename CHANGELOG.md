@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.7 (2026-12-24)
+
+- **FAIR Data Demo 4.5.0:** NHANES Participant 4.5.0 (`iaffblv1bi8vnevlw001yxln`) and NHANES Medication 4.5.0
+  (`d2gn54secwgfuc02zjecjags`), their mappings, and samples of the same 200 participants and 200 medicines as the 4.3.1
+  and 4.3.0 samples. 4.5.0 revises components so that an Exceptional Value can stand in place of any value; labels,
+  structure and concept links are unchanged. A new test holds that the output has the same content as the earlier
+  model's, apart from identifiers, creation times and order. The earlier mappings stay, for records made on those models.
+
 ## 4.0.6 (2026-10-27)
 
 - **FAIR Data Demo 4.3.1:** NHANES Participant 4.3.1 (`fafj69kdii37997sy7dpsz13`): its mapping and a sample of the
